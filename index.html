@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>方塊閃避者 - 極簡小遊戲</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --player-color: #38bdf8;
+            --enemy-color: #ef4444;
+            --text-color: #f8fafc;
+            --accent-color: #8b5cf6;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            touch-action: none;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            aspect-ratio: 2/3;
+            background: rgba(30, 41, 59, 0.5);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, 0.8);
+            z-index: 10;
+            transition: opacity 0.3s;
+        }
+
+        .hidden {
+            display: none;
+            opacity: 0;
+        }
+
+        h1 {
+            font-size: 2rem;
+            margin-bottom: 1rem;
+            background: linear-gradient(to right, var(--player-color), var(--accent-color));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .score-display {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 1.25rem;
+            font-weight: bold;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 1.1rem;
+            font-weight: 600;
+            background-color: var(--player-color);
+            color: #000;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: transform 0.1s, background-color 0.2s;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        button:hover {
+            background-color: #7dd3fc;
+        }
+
+        .instructions {
+            margin-top: 1.5rem;
+            font-size: 0.9rem;
+            color: #94a3b8;
+            text-align: center;
+            line-height: 1.5;
+        }
+
+        #final-score {
+            font-size: 1.5rem;
+            margin-bottom: 1rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="score-display">得分: <span id="current-score">0</span></div>
+
+    <div id="game-container">
+        <!-- 開始畫面 -->
+        <div id="start-screen" class="ui-overlay">
+            <h1>方塊閃避者</h1>
+            <button id="start-btn">開始遊戲</button>
+            <div class="instructions">
+                電腦：左右方向鍵移動<br>
+                手機：按住螢幕滑動控制
+            </div>
+        </div>
+
+        <!-- 結束畫面 -->
+        <div id="game-over-screen" class="ui-overlay hidden">
+            <h1>遊戲結束</h1>
+            <div id="final-score">得分: 0</div>
+            <button id="restart-btn">再試一次</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const scoreEl = document.getElementById('current-score');
+        const finalScoreEl = document.getElementById('final-score');
+
+        // 遊戲常數
+        const PLAYER_SIZE = 30;
+        const ENEMY_SIZE = 30;
+        const SPAWN_INTERVAL = 600; // 毫秒
+
+        // 遊戲狀態
+        let score = 0;
+        let isGameRunning = false;
+        let playerX = 0;
+        let enemies = [];
+        let animationId;
+        let lastSpawnTime = 0;
+        let gameSpeed = 3.5;
+
+        // 設定 Canvas 大小
+        function resize() {
+            const container = document.getElementById('game-container');
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            playerX = (canvas.width - PLAYER_SIZE) / 2;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 玩家控制
+        let keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // 觸控控制
+        let isTouching = false;
+        canvas.addEventListener('touchstart', (e) => {
+            isTouching = true;
+            handleTouch(e);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (isTouching) {
+                handleTouch(e);
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            isTouching = false;
+        });
+
+        function handleTouch(e) {
+            const rect = canvas.getBoundingClientRect();
+            const touchX = e.touches[0].clientX - rect.left;
+            playerX = touchX - PLAYER_SIZE / 2;
+            
+            // 邊界檢查
+            if (playerX < 0) playerX = 0;
+            if (playerX > canvas.width - PLAYER_SIZE) playerX = canvas.width - PLAYER_SIZE;
+        }
+
+        function spawnEnemy() {
+            const x = Math.random() * (canvas.width - ENEMY_SIZE);
+            enemies.push({
+                x: x,
+                y: -ENEMY_SIZE,
+                speed: gameSpeed + (Math.random() * 2)
+            });
+        }
+
+        function update(timestamp) {
+            if (!isGameRunning) return;
+
+            // 清除畫布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 鍵盤移動邏輯
+            if (keys['ArrowLeft'] && playerX > 0) playerX -= 7;
+            if (keys['ArrowRight'] && playerX < canvas.width - PLAYER_SIZE) playerX += 7;
+
+            // 繪製玩家 (帶發光效果)
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#38bdf8';
+            ctx.fillStyle = '#38bdf8';
+            ctx.beginPath();
+            ctx.roundRect(playerX, canvas.height - 60, PLAYER_SIZE, PLAYER_SIZE, 6);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // 生成敵人
+            if (timestamp - lastSpawnTime > SPAWN_INTERVAL) {
+                spawnEnemy();
+                lastSpawnTime = timestamp;
+                // 逐漸增加難度
+                gameSpeed += 0.02;
+            }
+
+            // 更新與繪製敵人
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                enemy.y += enemy.speed;
+
+                // 繪製敵人
+                ctx.fillStyle = '#ef4444';
+                ctx.beginPath();
+                ctx.roundRect(enemy.x, enemy.y, ENEMY_SIZE, ENEMY_SIZE, 6);
+                ctx.fill();
+
+                // 碰撞偵測
+                if (
+                    enemy.y + ENEMY_SIZE > canvas.height - 60 &&
+                    enemy.y < canvas.height - 60 + PLAYER_SIZE &&
+                    enemy.x + ENEMY_SIZE > playerX &&
+                    enemy.x < playerX + PLAYER_SIZE
+                ) {
+                    endGame();
+                }
+
+                // 超出邊界處理
+                if (enemy.y > canvas.height) {
+                    enemies.splice(i, 1);
+                    score++;
+                    scoreEl.innerText = score;
+                }
+            }
+
+            animationId = requestAnimationFrame(update);
+        }
+
+        function startGame() {
+            score = 0;
+            scoreEl.innerText = '0';
+            enemies = [];
+            gameSpeed = 3.5;
+            isGameRunning = true;
+            playerX = (canvas.width - PLAYER_SIZE) / 2;
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            lastSpawnTime = performance.now();
+            requestAnimationFrame(update);
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            cancelAnimationFrame(animationId);
+            finalScoreEl.innerText = `得分: ${score}`;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // 初始繪製背景
+        ctx.fillStyle = '#1e293b';
+        ctx.fillText('載入中...', canvas.width/2 - 20, canvas.height/2);
+
+    </script>
+</body>
+</html>
